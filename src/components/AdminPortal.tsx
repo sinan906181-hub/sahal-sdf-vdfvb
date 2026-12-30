@@ -95,6 +95,18 @@ function swapItems<T>(arr: T[], idxA: number, idxB: number): T[] {
   return copy;
 }
 
+async function parseJsonSafe<T>(res: Response): Promise<T | null> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    return null;
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 export function AdminPortal({
   isOpen,
   data,
@@ -105,6 +117,8 @@ export function AdminPortal({
   const [token, setToken] = useState<string | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [envManaged, setEnvManaged] = useState<boolean>(false);
+  const [serverOffline, setServerOffline] = useState<boolean>(false);
+  const [checkingStatus, setCheckingStatus] = useState<boolean>(false);
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
@@ -132,6 +146,28 @@ export function AdminPortal({
     setDraft(data);
   }, [data]);
 
+  const checkAdminStatus = async () => {
+    setCheckingStatus(true);
+    setAuthError(null);
+    try {
+      const res = await fetch('/api/admin/status', { cache: 'no-store' });
+      const json = await parseJsonSafe<{ configured: boolean; envManaged?: boolean }>(res);
+      if (!res.ok || !json || typeof json.configured !== 'boolean') {
+        setServerOffline(true);
+        setConfigured(null);
+        return;
+      }
+      setServerOffline(false);
+      setConfigured(Boolean(json.configured));
+      setEnvManaged(Boolean(json.envManaged));
+    } catch {
+      setServerOffline(true);
+      setConfigured(null);
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     setAuthError(null);
@@ -139,15 +175,7 @@ export function AdminPortal({
     setPwSuccess(null);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    fetch('/api/admin/status')
-      .then((res) => res.json())
-      .then((res: { configured: boolean; envManaged?: boolean }) => {
-        setConfigured(Boolean(res.configured));
-        setEnvManaged(Boolean(res.envManaged));
-      })
-      .catch(() => {
-        setConfigured(true);
-      });
+    void checkAdminStatus();
     return () => {
       document.body.style.overflow = prevOverflow;
     };
@@ -169,16 +197,23 @@ export function AdminPortal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
       });
-      const json = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !json.token) {
+      const json = await parseJsonSafe<{ token?: string; error?: string }>(res);
+      if (!json) {
+        setServerOffline(true);
+        setAuthError(
+          'Admin backend API is unavailable on this deployment. Run the Node server or retry once the server is online.'
+        );
+      } else if (!res.ok || !json.token) {
         setAuthError(json.error || 'Authentication failed');
       } else {
+        setServerOffline(false);
         setToken(json.token);
         setConfigured(true);
         setPassword('');
       }
     } catch {
-      setAuthError('Unable to reach server');
+      setServerOffline(true);
+      setAuthError('Unable to connect to the admin backend API.');
     } finally {
       setAuthLoading(false);
     }
@@ -199,12 +234,12 @@ export function AdminPortal({
         },
         body: JSON.stringify(draft),
       });
-      const json = (await res.json()) as PortfolioData & { error?: string };
-      if (!res.ok) {
+      const json = await parseJsonSafe<PortfolioData & { error?: string }>(res);
+      if (!res.ok || !json) {
         if (res.status === 401) {
           setToken(null);
         }
-        setSaveError(json.error || 'Failed to save portfolio');
+        setSaveError(json?.error || 'Failed to save portfolio');
       } else {
         onDataUpdated(json);
         setDraft(json);
@@ -228,12 +263,12 @@ export function AdminPortal({
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const json = (await res.json()) as PortfolioData & { error?: string };
-      if (!res.ok) {
+      const json = await parseJsonSafe<PortfolioData & { error?: string }>(res);
+      if (!res.ok || !json) {
         if (res.status === 401) {
           setToken(null);
         }
-        setSaveError(json.error || 'Failed to reset');
+        setSaveError(json?.error || 'Failed to reset');
       } else {
         onDataUpdated(json);
         setDraft(json);
@@ -281,12 +316,12 @@ export function AdminPortal({
         },
         body: JSON.stringify({ currentPassword, newPassword }),
       });
-      const json = (await res.json()) as { updated?: boolean; token?: string; error?: string };
-      if (!res.ok || !json.token) {
-        if (res.status === 401 && json.error === 'Invalid or expired session') {
+      const json = await parseJsonSafe<{ updated?: boolean; token?: string; error?: string }>(res);
+      if (!res.ok || !json?.token) {
+        if (res.status === 401 && json?.error === 'Invalid or expired session') {
           setToken(null);
         }
-        setPwError(json.error || 'Failed to update password');
+        setPwError(json?.error || 'Failed to update password');
       } else {
         setToken(json.token);
         setCurrentPassword('');
@@ -332,9 +367,9 @@ export function AdminPortal({
           dataBase64,
         }),
       });
-      const json = (await res.json()) as MediaAsset & { error?: string };
-      if (!res.ok || !json.url) {
-        setSaveError(json.error || 'Upload failed');
+      const json = await parseJsonSafe<MediaAsset & { error?: string }>(res);
+      if (!res.ok || !json?.url) {
+        setSaveError(json?.error || 'Upload failed');
         return;
       }
 
@@ -521,58 +556,103 @@ export function AdminPortal({
         {/* Auth Gate vs Dashboard Shell */}
         {!token ? (
           <div className="flex-1 flex items-center justify-center p-6 overflow-y-auto">
-            <form
-              onSubmit={handleAuthSubmit}
-              className="w-full max-w-md border border-[#B8FF00]/22 bg-[#000000] p-6 sm:p-8 space-y-6"
-            >
-              <div>
-                <p className="font-mono text-[11px] tracking-[0.2em] text-[#FFFFFF]">
-                  {configured === false ? 'FIRST-RUN ADMIN INITIALIZATION' : 'RESTRICTED ACCESS'}
-                </p>
-                <h2 className="mt-2 font-display text-2xl font-bold text-[#FFFFFF]">
-                  {configured === false ? 'Set Up Admin Password' : 'Admin Login'}
-                </h2>
-                <p className="mt-2 text-xs text-[#FFFFFF]/68 leading-relaxed">
-                  {configured === false
-                    ? 'Initialize your server-hashed admin password once to lock configuration.'
-                    : 'Enter your password to access full website, media, theme, navigation, and portfolio controls.'}
-                </p>
-              </div>
-
-              {authError && (
-                <div className="border border-[#B8FF00]/45 bg-[#B8FF00]/[0.08] px-3.5 py-2.5 text-xs text-[#FFFFFF]">
-                  {authError}
+            {serverOffline ? (
+              <div className="w-full max-w-md border border-[#B8FF00]/28 bg-[#000000] p-6 sm:p-8 space-y-5">
+                <div>
+                  <p className="font-mono text-[11px] tracking-[0.2em] text-[#B8FF00]">
+                    BACKEND REQUIRED
+                  </p>
+                  <h2 className="mt-2 font-display text-2xl font-bold text-[#FFFFFF]">
+                    Admin Server Not Connected
+                  </h2>
+                  <p className="mt-2 text-xs text-[#FFFFFF]/72 leading-relaxed">
+                    This site is running without the backend API server (common on static hosts like
+                    Vercel). To sign in and save changes live, open your AI Studio preview or deploy
+                    the Node server (<span className="font-mono text-[#B8FF00]">server.ts</span>) on
+                    a server host.
+                  </p>
                 </div>
-              )}
 
-              <div>
-                <label htmlFor="admin-password" className={labelClass}>
-                  PASSWORD
-                </label>
-                <input
-                  id="admin-password"
-                  type="password"
-                  required
-                  autoFocus
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
-                  className={inputClass}
-                />
+                {authError && (
+                  <div className="border border-[#B8FF00]/45 bg-[#B8FF00]/[0.08] px-3.5 py-2.5 text-xs text-[#FFFFFF]">
+                    {authError}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={checkingStatus}
+                    onClick={() => void checkAdminStatus()}
+                    className="flex-1 bg-[#B8FF00] text-[#000000] font-mono text-xs font-medium tracking-[0.16em] py-3 hover:bg-[#B8FF00]/90 transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    {checkingStatus ? 'CHECKING...' : 'RETRY CONNECTION'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-3 border border-[#B8FF00]/30 text-[#FFFFFF]/80 font-mono text-xs tracking-[0.14em] hover:border-[#B8FF00] hover:text-[#B8FF00] transition-colors cursor-pointer"
+                  >
+                    CLOSE
+                  </button>
+                </div>
               </div>
-
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="w-full bg-[#B8FF00] text-[#000000] font-mono text-xs font-medium tracking-[0.18em] py-3.5 hover:bg-[#B8FF00]/90 transition-colors disabled:opacity-60 cursor-pointer"
+            ) : (
+              <form
+                onSubmit={handleAuthSubmit}
+                className="w-full max-w-md border border-[#B8FF00]/22 bg-[#000000] p-6 sm:p-8 space-y-6"
               >
-                {authLoading
-                  ? 'VERIFYING...'
-                  : configured === false
-                  ? 'INITIALIZE & ENTER DASHBOARD'
-                  : 'UNLOCK DASHBOARD'}
-              </button>
-            </form>
+                <div>
+                  <p className="font-mono text-[11px] tracking-[0.2em] text-[#FFFFFF]">
+                    {configured === false ? 'FIRST-RUN ADMIN INITIALIZATION' : 'RESTRICTED ACCESS'}
+                  </p>
+                  <h2 className="mt-2 font-display text-2xl font-bold text-[#FFFFFF]">
+                    {configured === false ? 'Set Up Admin Password' : 'Admin Login'}
+                  </h2>
+                  <p className="mt-2 text-xs text-[#FFFFFF]/68 leading-relaxed">
+                    {configured === false
+                      ? 'Initialize your server-hashed admin password once to lock configuration.'
+                      : 'Enter your password to access full website, media, theme, navigation, and portfolio controls.'}
+                  </p>
+                </div>
+
+                {authError && (
+                  <div className="border border-[#B8FF00]/45 bg-[#B8FF00]/[0.08] px-3.5 py-2.5 text-xs text-[#FFFFFF]">
+                    {authError}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="admin-password" className={labelClass}>
+                    PASSWORD
+                  </label>
+                  <input
+                    id="admin-password"
+                    type="password"
+                    required
+                    autoFocus
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter password"
+                    className={inputClass}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={authLoading || checkingStatus}
+                  className="w-full bg-[#B8FF00] text-[#000000] font-mono text-xs font-medium tracking-[0.18em] py-3.5 hover:bg-[#B8FF00]/90 transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  {checkingStatus
+                    ? 'CONNECTING...'
+                    : authLoading
+                    ? 'VERIFYING...'
+                    : configured === false
+                    ? 'INITIALIZE & ENTER DASHBOARD'
+                    : 'UNLOCK DASHBOARD'}
+                </button>
+              </form>
+            )}
           </div>
         ) : (
           <div className="flex-1 flex flex-col lg:flex-row min-h-0">
