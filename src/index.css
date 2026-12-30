@@ -1,0 +1,209 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Archivo", sans-serif;
+  --font-sans: "Plus Jakarta Sans", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+:root {
+  --black: #000000;
+  --lime: #b8ff00;
+  --white: #ffffff;
+  --bg-base: #000000;
+  --bg-surface: #000000;
+  --accent: #b8ff00;
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.72);
+  --text-muted: rgba(255, 255, 255, 0.5);
+  --border-subtle: rgba(184, 255, 0, 0.16);
+  --border-hover: rgba(184, 255, 0, 0.75);
+  --glow-alpha: 0.12;
+  --ease-cinematic: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    overflow-x: clip;
+    scroll-padding-top: 4rem;
+    overscroll-behavior-y: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    overflow-x: clip;
+    overscroll-behavior-y: none;
+    background-color: #000000;
+    color: #ffffff;
+  }
+
+  ::selection {
+    background-color: #b8ff00;
+    color: #000000;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid #b8ff00;
+    outline-offset: 2px;
+  }
+
+  html.custom-cursor-active,
+  html.custom-cursor-active * {
+    cursor: none !important;
+  }
+
+  html.custom-cursor-active input,
+  html.custom-cursor-active textarea,
+  html.custom-cursor-active select,
+  html.custom-cursor-active [data-cursor="text"],
+  html.custom-cursor-active [data-cursor="text"] * {
+    cursor: text !important;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #000000;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(184, 255, 0, 0.32);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #b8ff00;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 85% Black #000000 / 15% Electric Lime #B8FF00 futuristic surfaces */
+.lime-surface {
+  background-color: #000000;
+  border: 1px solid rgba(184, 255, 0, 0.16);
+  transition:
+    border-color 240ms var(--ease-cinematic),
+    box-shadow 240ms var(--ease-cinematic),
+    transform 240ms var(--ease-cinematic),
+    background-color 240ms var(--ease-cinematic);
+}
+
+.lime-surface:hover {
+  border-color: rgba(184, 255, 0, 0.72);
+  box-shadow: 0 0 28px -14px rgba(184, 255, 0, 0.42);
+}
+
+.lime-btn-primary {
+  background-color: #000000;
+  border: 1px solid #b8ff00;
+  color: #b8ff00;
+  box-shadow: 0 0 18px -10px rgba(184, 255, 0, 0.35);
+  transition:
+    background-color 220ms var(--ease-cinematic),
+    border-color 220ms var(--ease-cinematic),
+    color 220ms var(--ease-cinematic),
+    box-shadow 220ms var(--ease-cinematic),
+    transform 220ms var(--ease-cinematic);
+}
+
+.lime-btn-primary:hover {
+  background-color: #b8ff00;
+  border-color: #b8ff00;
+  color: #000000;
+  box-shadow: 0 0 26px -6px rgba(184, 255, 0, 0.58);
+  transform: translateY(-2px) scale(1.02);
+}
+
+.lime-btn-secondary {
+  background-color: #000000;
+  border: 1px solid rgba(184, 255, 0, 0.35);
+  color: #ffffff;
+  transition:
+    background-color 220ms var(--ease-cinematic),
+    border-color 220ms var(--ease-cinematic),
+    color 220ms var(--ease-cinematic),
+    box-shadow 220ms var(--ease-cinematic),
+    transform 220ms var(--ease-cinematic);
+}
+
+.lime-btn-secondary:hover {
+  background-color: rgba(184, 255, 0, 0.08);
+  border-color: #b8ff00;
+  color: #b8ff00;
+  box-shadow: 0 0 20px -10px rgba(184, 255, 0, 0.45);
+  transform: translateY(-2px) scale(1.02);
+}
+
+.lime-input {
+  background-color: #000000;
+  border: 1px solid rgba(184, 255, 0, 0.22);
+  color: #ffffff;
+  transition:
+    border-color 200ms var(--ease-cinematic),
+    box-shadow 200ms var(--ease-cinematic),
+    background-color 200ms var(--ease-cinematic);
+}
+
+.lime-input::placeholder {
+  color: rgba(255, 255, 255, 0.36);
+}
+
+.lime-input:focus {
+  outline: none;
+  background-color: #000000;
+  border-color: #b8ff00;
+  box-shadow: 0 0 0 2px rgba(184, 255, 0, 0.16);
+}
+
+.grid-backdrop {
+  background-image:
+    linear-gradient(to right, rgba(184, 255, 0, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(184, 255, 0, 0.05) 1px, transparent 1px);
+  background-size: 72px 72px;
+}
+
+.film-grain {
+  background-image: radial-gradient(rgba(184, 255, 0, 0.16) 0.5px, transparent 0.5px);
+  background-size: 4px 4px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  html.custom-cursor-active,
+  html.custom-cursor-active * {
+    cursor: auto !important;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
