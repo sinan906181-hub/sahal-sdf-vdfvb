@@ -46,6 +46,7 @@ import type {
   SkillItem,
 } from '../types/portfolio.ts';
 import { SafeImage } from './SafeImage.tsx';
+import { apiUrl, parseJsonSafe, type ApiUser, type ManagedUser } from '../lib/api.ts';
 
 interface AdminPortalProps {
   isOpen: boolean;
@@ -95,18 +96,6 @@ function swapItems<T>(arr: T[], idxA: number, idxB: number): T[] {
   return copy;
 }
 
-async function parseJsonSafe<T>(res: Response): Promise<T | null> {
-  const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    return null;
-  }
-  try {
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
 export function AdminPortal({
   isOpen,
   data,
@@ -115,13 +104,29 @@ export function AdminPortal({
   onPreviewLive,
 }: AdminPortalProps) {
   const [token, setToken] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<ApiUser | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [envManaged, setEnvManaged] = useState<boolean>(false);
+  const [storageLabel, setStorageLabel] = useState<string>('');
+  const [storagePersistent, setStoragePersistent] = useState<boolean>(true);
   const [serverOffline, setServerOffline] = useState<boolean>(false);
   const [checkingStatus, setCheckingStatus] = useState<boolean>(false);
+  const [username, setUsername] = useState('');
+  const [showUsernameField, setShowUsernameField] = useState(false);
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+
+  const [managedUsers, setManagedUsers] = useState<ManagedUser[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState<string | null>(null);
+  const [usersSuccess, setUsersSuccess] = useState<string | null>(null);
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserDisplayName, setNewUserDisplayName] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserRole, setNewUserRole] = useState<'admin' | 'editor'>('editor');
+  const [resetPwUserId, setResetPwUserId] = useState<string | null>(null);
+  const [resetPwValue, setResetPwValue] = useState('');
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -146,12 +151,38 @@ export function AdminPortal({
     setDraft(data);
   }, [data]);
 
+  const loadUsers = async (authToken: string) => {
+    setUsersLoading(true);
+    setUsersError(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/users'), {
+        headers: { Authorization: `Bearer ${authToken}` },
+        cache: 'no-store',
+      });
+      const json = await parseJsonSafe<{ users?: ManagedUser[]; error?: string }>(res);
+      if (!res.ok || !json?.users) {
+        setUsersError(json?.error || 'Could not load user accounts');
+        return;
+      }
+      setManagedUsers(json.users);
+    } catch {
+      setUsersError('Network error while loading user accounts');
+    } finally {
+      setUsersLoading(false);
+    }
+  };
+
   const checkAdminStatus = async () => {
     setCheckingStatus(true);
     setAuthError(null);
     try {
-      const res = await fetch('/api/admin/status', { cache: 'no-store' });
-      const json = await parseJsonSafe<{ configured: boolean; envManaged?: boolean }>(res);
+      const res = await fetch(apiUrl('/api/admin/status'), { cache: 'no-store' });
+      const json = await parseJsonSafe<{
+        configured: boolean;
+        envManaged?: boolean;
+        storageLabel?: string;
+        persistent?: boolean;
+      }>(res);
       if (!res.ok || !json || typeof json.configured !== 'boolean') {
         setServerOffline(true);
         setConfigured(null);
@@ -160,6 +191,8 @@ export function AdminPortal({
       setServerOffline(false);
       setConfigured(Boolean(json.configured));
       setEnvManaged(Boolean(json.envManaged));
+      if (json.storageLabel) setStorageLabel(json.storageLabel);
+      if (typeof json.persistent === 'boolean') setStoragePersistent(json.persistent);
     } catch {
       setServerOffline(true);
       setConfigured(null);
@@ -173,6 +206,8 @@ export function AdminPortal({
     setAuthError(null);
     setPwError(null);
     setPwSuccess(null);
+    setUsersError(null);
+    setUsersSuccess(null);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     void checkAdminStatus();
@@ -180,6 +215,13 @@ export function AdminPortal({
       document.body.style.overflow = prevOverflow;
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !token || currentUser?.role !== 'admin') return;
+    if (activeTab === 'SETTINGS') {
+      void loadUsers(token);
+    }
+  }, [isOpen, token, activeTab, currentUser?.role]);
 
   if (!isOpen) {
     return null;
@@ -192,28 +234,34 @@ export function AdminPortal({
     const endpoint = configured === false ? '/api/admin/claim' : '/api/admin/login';
 
     try {
-      const res = await fetch(endpoint, {
+      const res = await fetch(apiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({
+          username: showUsernameField ? username.trim() || undefined : undefined,
+          password,
+        }),
       });
-      const json = await parseJsonSafe<{ token?: string; error?: string }>(res);
+      const json = await parseJsonSafe<{ token?: string; user?: ApiUser; error?: string }>(res);
       if (!json) {
         setServerOffline(true);
         setAuthError(
-          'Admin backend API is unavailable on this deployment. Run the Node server or retry once the server is online.'
+          'Backend API is unavailable on this deployment. Check Vercel API deployment or retry once online.'
         );
       } else if (!res.ok || !json.token) {
         setAuthError(json.error || 'Authentication failed');
       } else {
         setServerOffline(false);
         setToken(json.token);
+        setCurrentUser(json.user || null);
         setConfigured(true);
         setPassword('');
+        setUsername('');
+        setShowUsernameField(false);
       }
     } catch {
       setServerOffline(true);
-      setAuthError('Unable to connect to the admin backend API.');
+      setAuthError('Unable to connect to the backend API server.');
     } finally {
       setAuthLoading(false);
     }
@@ -226,7 +274,7 @@ export function AdminPortal({
     setSaveMessage(null);
 
     try {
-      const res = await fetch('/api/portfolio', {
+      const res = await fetch(apiUrl('/api/portfolio'), {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -238,6 +286,7 @@ export function AdminPortal({
       if (!res.ok || !json) {
         if (res.status === 401) {
           setToken(null);
+          setCurrentUser(null);
         }
         setSaveError(json?.error || 'Failed to save portfolio');
       } else {
@@ -259,7 +308,7 @@ export function AdminPortal({
     setSaveError(null);
     setSaveMessage(null);
     try {
-      const res = await fetch('/api/portfolio/reset', {
+      const res = await fetch(apiUrl('/api/portfolio/reset'), {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -267,6 +316,7 @@ export function AdminPortal({
       if (!res.ok || !json) {
         if (res.status === 401) {
           setToken(null);
+          setCurrentUser(null);
         }
         setSaveError(json?.error || 'Failed to reset');
       } else {
@@ -308,7 +358,7 @@ export function AdminPortal({
 
     setPwLoading(true);
     try {
-      const res = await fetch('/api/admin/change-password', {
+      const res = await fetch(apiUrl('/api/admin/change-password'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -320,6 +370,7 @@ export function AdminPortal({
       if (!res.ok || !json?.token) {
         if (res.status === 401 && json?.error === 'Invalid or expired session') {
           setToken(null);
+          setCurrentUser(null);
         }
         setPwError(json?.error || 'Failed to update password');
       } else {
@@ -355,7 +406,7 @@ export function AdminPortal({
         reader.readAsDataURL(file);
       });
 
-      const res = await fetch('/api/media/upload', {
+      const res = await fetch(apiUrl('/api/media/upload'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -390,9 +441,9 @@ export function AdminPortal({
   };
 
   const handleDeleteMediaAsset = async (asset: MediaAsset) => {
-    if (token && asset.url.startsWith('/uploads/')) {
-      const filename = asset.url.replace('/uploads/', '');
-      await fetch(`/api/media/${encodeURIComponent(filename)}`, {
+    if (token && (asset.url.startsWith('/uploads/') || asset.url.startsWith('/api/media/file/'))) {
+      const filename = asset.url.replace('/uploads/', '').replace('/api/media/file/', '');
+      await fetch(apiUrl(`/api/media/${encodeURIComponent(filename)}`), {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => null);
@@ -402,6 +453,95 @@ export function AdminPortal({
       mediaLibrary: prev.mediaLibrary.filter((m) => m.id !== asset.id),
     }));
     setConfirmDeleteId(null);
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setUsersError(null);
+    setUsersSuccess(null);
+    setUsersLoading(true);
+    try {
+      const res = await fetch(apiUrl('/api/admin/users'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          username: newUserName.trim(),
+          displayName: newUserDisplayName.trim() || newUserName.trim(),
+          password: newUserPassword,
+          role: newUserRole,
+        }),
+      });
+      const json = await parseJsonSafe<{ user?: ManagedUser; error?: string }>(res);
+      if (!res.ok || !json?.user) {
+        setUsersError(json?.error || 'Failed to create user');
+      } else {
+        setManagedUsers((prev) => [...prev, json.user!]);
+        setNewUserName('');
+        setNewUserDisplayName('');
+        setNewUserPassword('');
+        setNewUserRole('editor');
+        setUsersSuccess(`Created user "${json.user.username}" (${json.user.role}).`);
+      }
+    } catch {
+      setUsersError('Network error while creating user');
+    } finally {
+      setUsersLoading(false);
+    }
+  };
+
+  const handleUpdateUser = async (
+    id: string,
+    patch: Partial<{ role: 'admin' | 'editor'; active: boolean; password: string }>
+  ) => {
+    if (!token) return;
+    setUsersError(null);
+    setUsersSuccess(null);
+    try {
+      const res = await fetch(apiUrl(`/api/admin/users/${encodeURIComponent(id)}`), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(patch),
+      });
+      const json = await parseJsonSafe<{ user?: ManagedUser; error?: string }>(res);
+      if (!res.ok || !json?.user) {
+        setUsersError(json?.error || 'Failed to update user');
+        return;
+      }
+      setManagedUsers((prev) => prev.map((u) => (u.id === id ? json.user! : u)));
+      setResetPwUserId(null);
+      setResetPwValue('');
+      setUsersSuccess(`Updated user "${json.user.username}".`);
+    } catch {
+      setUsersError('Network error while updating user');
+    }
+  };
+
+  const handleDeleteUser = async (user: ManagedUser) => {
+    if (!token) return;
+    setUsersError(null);
+    setUsersSuccess(null);
+    try {
+      const res = await fetch(apiUrl(`/api/admin/users/${encodeURIComponent(user.id)}`), {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await parseJsonSafe<{ deleted?: boolean; error?: string }>(res);
+      if (!res.ok || !json?.deleted) {
+        setUsersError(json?.error || 'Failed to delete user');
+        return;
+      }
+      setManagedUsers((prev) => prev.filter((u) => u.id !== user.id));
+      setUsersSuccess(`Removed user "${user.username}".`);
+    } catch {
+      setUsersError('Network error while deleting user');
+    }
   };
 
   const handleAddSkill = () => {
@@ -463,11 +603,16 @@ export function AdminPortal({
       <div className="w-full max-w-[1340px] bg-[#000000]/96 rounded-xl border border-[#B8FF00]/22 shadow-[0_32px_90px_-20px_rgba(0,0,0,0.85)] flex flex-col h-[94vh] overflow-hidden">
         {/* Top Control Bar */}
         <div className="px-4 sm:px-6 py-3.5 border-b border-[#B8FF00]/16 flex flex-wrap items-center justify-between gap-3 bg-[#000000]">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Lock className="w-4 h-4 text-[#FFFFFF]" />
             <span className="font-mono text-xs tracking-[0.18em] text-[#FFFFFF]">
               MUHAMMED SAHAL K · ADMIN CONTROL
             </span>
+            {token && currentUser && (
+              <span className="font-mono text-[10px] tracking-[0.12em] px-2.5 py-1 border border-[#B8FF00]/35 text-[#B8FF00] uppercase">
+                {currentUser.username} · {currentUser.role}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -482,7 +627,7 @@ export function AdminPortal({
                   <span>PREVIEW WEBSITE</span>
                 </button>
 
-                {!confirmReset ? (
+                {currentUser?.role === 'admin' && !confirmReset ? (
                   <button
                     type="button"
                     onClick={() => setConfirmReset(true)}
@@ -492,7 +637,7 @@ export function AdminPortal({
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>RESET CHANGES</span>
                   </button>
-                ) : (
+                ) : currentUser?.role === 'admin' ? (
                   <div className="flex items-center gap-1 border border-[#B8FF00]/45 bg-[#B8FF00]/[0.08] px-2 py-1">
                     <button
                       type="button"
@@ -519,7 +664,7 @@ export function AdminPortal({
                       CANCEL
                     </button>
                   </div>
-                )}
+                ) : null}
 
                 <button
                   type="button"
@@ -533,7 +678,10 @@ export function AdminPortal({
 
                 <button
                   type="button"
-                  onClick={() => setToken(null)}
+                  onClick={() => {
+                    setToken(null);
+                    setCurrentUser(null);
+                  }}
                   className="inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.14em] px-3 py-2 border border-[#B8FF00]/22 text-[#FFFFFF]/68 hover:text-[#B8FF00] transition-colors cursor-pointer"
                   title="Sign out"
                 >
@@ -612,13 +760,41 @@ export function AdminPortal({
                   <p className="mt-2 text-xs text-[#FFFFFF]/68 leading-relaxed">
                     {configured === false
                       ? 'Initialize your server-hashed admin password once to lock configuration.'
-                      : 'Enter your password to access full website, media, theme, navigation, and portfolio controls.'}
+                      : showUsernameField
+                      ? 'Sign in with your user account username and password.'
+                      : 'Enter your password to access website, media, theme, and portfolio controls.'}
                   </p>
                 </div>
+
+                {!storagePersistent && (
+                  <div className="border border-[#B8FF00]/45 bg-[#B8FF00]/[0.08] px-3.5 py-2.5 text-[11px] text-[#FFFFFF]/90 leading-relaxed">
+                    Temporary serverless storage is active. Set{' '}
+                    <span className="font-mono text-[#B8FF00]">DATABASE_URL</span> (PostgreSQL) or{' '}
+                    <span className="font-mono text-[#B8FF00]">UPSTASH_REDIS_REST_URL</span> in
+                    Vercel Environment Variables for permanent storage.
+                  </div>
+                )}
 
                 {authError && (
                   <div className="border border-[#B8FF00]/45 bg-[#B8FF00]/[0.08] px-3.5 py-2.5 text-xs text-[#FFFFFF]">
                     {authError}
+                  </div>
+                )}
+
+                {showUsernameField && configured !== false && (
+                  <div>
+                    <label htmlFor="admin-username" className={labelClass}>
+                      USERNAME OR EMAIL
+                    </label>
+                    <input
+                      id="admin-username"
+                      type="text"
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="admin or you@domain.com"
+                      className={inputClass}
+                    />
                   </div>
                 )}
 
@@ -629,6 +805,7 @@ export function AdminPortal({
                   <input
                     id="admin-password"
                     type="password"
+                    autoComplete={configured === false ? 'new-password' : 'current-password'}
                     required
                     autoFocus
                     value={password}
@@ -651,6 +828,22 @@ export function AdminPortal({
                     ? 'INITIALIZE & ENTER DASHBOARD'
                     : 'UNLOCK DASHBOARD'}
                 </button>
+
+                {configured !== false && (
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUsernameField((prev) => !prev);
+                        setUsername('');
+                        setAuthError(null);
+                      }}
+                      className="font-mono text-[10px] tracking-[0.14em] text-[#FFFFFF]/50 hover:text-[#B8FF00] transition-colors cursor-pointer"
+                    >
+                      {showUsernameField ? 'USE PASSWORD ONLY' : 'USER ACCOUNT SIGN-IN'}
+                    </button>
+                  </div>
+                )}
               </form>
             )}
           </div>
@@ -2946,6 +3139,241 @@ export function AdminPortal({
                             </button>
                           </div>
                         </form>
+                      )}
+                    </div>
+
+                    {/* Backend Storage Status & User Accounts Management */}
+                    <div className="pt-6 border-t border-[#B8FF00]/16 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border border-[#B8FF00]/18 bg-[#000000] px-4 py-3">
+                        <span className="font-mono text-[10px] tracking-[0.16em] text-[#FFFFFF]/65 uppercase">
+                          DATABASE STORAGE
+                        </span>
+                        <span
+                          className={`font-mono text-xs ${
+                            storagePersistent ? 'text-[#B8FF00]' : 'text-[#FFFFFF]'
+                          }`}
+                        >
+                          {storageLabel || 'Connected Backend API'}
+                        </span>
+                      </div>
+
+                      {currentUser?.role === 'admin' && (
+                        <div className="space-y-4 pt-2">
+                          <div className="flex items-center gap-2.5">
+                            <User className="w-4 h-4 text-[#B8FF00]" />
+                            <div>
+                              <h3 className="font-display text-lg font-bold text-[#FFFFFF]">
+                                User Accounts
+                              </h3>
+                              <p className="text-xs text-[#FFFFFF]/68">
+                                Create login accounts so team members can sign in and edit content.
+                              </p>
+                            </div>
+                          </div>
+
+                          {usersError && (
+                            <div
+                              role="alert"
+                              className="border border-[#B8FF00]/45 bg-[#B8FF00]/[0.08] px-3.5 py-2.5 text-xs text-[#FFFFFF]"
+                            >
+                              {usersError}
+                            </div>
+                          )}
+                          {usersSuccess && (
+                            <div
+                              role="status"
+                              className="border border-[#B8FF00]/32 bg-[#B8FF00]/[0.08] px-3.5 py-2.5 text-xs text-[#FFFFFF] flex items-center gap-2"
+                            >
+                              <Check className="w-3.5 h-3.5 shrink-0 text-[#B8FF00]" />
+                              <span>{usersSuccess}</span>
+                            </div>
+                          )}
+
+                          <form
+                            onSubmit={handleCreateUser}
+                            className="border border-[#B8FF00]/16 bg-[#000000] p-5 space-y-4"
+                          >
+                            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                              <div>
+                                <label htmlFor="new-user-username" className={labelClass}>
+                                  USERNAME OR EMAIL
+                                </label>
+                                <input
+                                  id="new-user-username"
+                                  type="text"
+                                  required
+                                  value={newUserName}
+                                  onChange={(e) => setNewUserName(e.target.value)}
+                                  placeholder="e.g. editor1 or name@domain.com"
+                                  className={inputClass}
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="new-user-display" className={labelClass}>
+                                  DISPLAY NAME
+                                </label>
+                                <input
+                                  id="new-user-display"
+                                  type="text"
+                                  value={newUserDisplayName}
+                                  onChange={(e) => setNewUserDisplayName(e.target.value)}
+                                  placeholder="Full name"
+                                  className={inputClass}
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="new-user-password" className={labelClass}>
+                                  PASSWORD
+                                </label>
+                                <input
+                                  id="new-user-password"
+                                  type={showPasswords ? 'text' : 'password'}
+                                  required
+                                  value={newUserPassword}
+                                  onChange={(e) => setNewUserPassword(e.target.value)}
+                                  placeholder="Min 4 chars"
+                                  className={inputClass}
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="new-user-role" className={labelClass}>
+                                  ROLE
+                                </label>
+                                <select
+                                  id="new-user-role"
+                                  value={newUserRole}
+                                  onChange={(e) =>
+                                    setNewUserRole(
+                                      e.target.value === 'admin' ? 'admin' : 'editor'
+                                    )
+                                  }
+                                  className={inputClass}
+                                >
+                                  <option value="editor">Editor</option>
+                                  <option value="admin">Admin</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div className="flex justify-end">
+                              <button
+                                type="submit"
+                                disabled={usersLoading}
+                                className="inline-flex items-center gap-2 bg-[#B8FF00] text-[#000000] font-mono text-[11px] font-medium tracking-[0.16em] px-4 py-2.5 hover:bg-[#B8FF00]/90 transition-colors disabled:opacity-60 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>{usersLoading ? 'CREATING...' : 'CREATE USER'}</span>
+                              </button>
+                            </div>
+                          </form>
+
+                          <div className="border border-[#B8FF00]/16 divide-y divide-[#B8FF00]/14">
+                            {managedUsers.length === 0 ? (
+                              <p className="p-4 text-xs text-[#FFFFFF]/60 font-mono">
+                                {usersLoading
+                                  ? 'Loading user accounts...'
+                                  : 'No additional user accounts created yet.'}
+                              </p>
+                            ) : (
+                              managedUsers.map((u) => (
+                                <div
+                                  key={u.id}
+                                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#000000]"
+                                >
+                                  <div className="space-y-0.5">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono text-xs text-[#FFFFFF] font-medium">
+                                        {u.username}
+                                      </span>
+                                      <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#B8FF00] border border-[#B8FF00]/30 px-1.5 py-0.5">
+                                        {u.role}
+                                      </span>
+                                      {!u.active && (
+                                        <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#FFFFFF]/55 border border-[#FFFFFF]/25 px-1.5 py-0.5">
+                                          Disabled
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-[#FFFFFF]/60">{u.displayName}</p>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {resetPwUserId === u.id ? (
+                                      <>
+                                        <input
+                                          type="password"
+                                          value={resetPwValue}
+                                          onChange={(e) => setResetPwValue(e.target.value)}
+                                          placeholder="New password"
+                                          className="bg-[#000000] border border-[#B8FF00]/35 px-2.5 py-1.5 text-xs text-[#FFFFFF] w-32"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleUpdateUser(u.id, { password: resetPwValue })
+                                          }
+                                          className="font-mono text-[10px] px-2.5 py-1.5 bg-[#B8FF00] text-[#000000] cursor-pointer"
+                                        >
+                                          SET
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setResetPwUserId(null);
+                                            setResetPwValue('');
+                                          }}
+                                          className="font-mono text-[10px] px-2 py-1.5 border border-[#B8FF00]/22 text-[#FFFFFF]/70 cursor-pointer"
+                                        >
+                                          CANCEL
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleUpdateUser(u.id, {
+                                              role: u.role === 'admin' ? 'editor' : 'admin',
+                                            })
+                                          }
+                                          className="font-mono text-[10px] tracking-[0.1em] px-2.5 py-1.5 border border-[#B8FF00]/22 text-[#FFFFFF]/80 hover:border-[#B8FF00] hover:text-[#B8FF00] cursor-pointer"
+                                        >
+                                          {u.role === 'admin' ? 'MAKE EDITOR' : 'MAKE ADMIN'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleUpdateUser(u.id, { active: !u.active })
+                                          }
+                                          className="font-mono text-[10px] tracking-[0.1em] px-2.5 py-1.5 border border-[#B8FF00]/22 text-[#FFFFFF]/80 hover:border-[#B8FF00] hover:text-[#B8FF00] cursor-pointer"
+                                        >
+                                          {u.active ? 'DISABLE' : 'ENABLE'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setResetPwUserId(u.id);
+                                            setResetPwValue('');
+                                          }}
+                                          className="font-mono text-[10px] tracking-[0.1em] px-2.5 py-1.5 border border-[#B8FF00]/22 text-[#FFFFFF]/80 hover:border-[#B8FF00] hover:text-[#B8FF00] cursor-pointer"
+                                        >
+                                          RESET PW
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleDeleteUser(u)}
+                                          className="p-1.5 border border-[#B8FF00]/22 text-[#FFFFFF]/70 hover:border-[#B8FF00] hover:text-[#B8FF00] cursor-pointer"
+                                          title={`Delete ${u.username}`}
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>

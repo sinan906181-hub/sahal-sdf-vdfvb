@@ -15,6 +15,7 @@ import { EditorialCursor } from './components/EditorialCursor.tsx';
 import { InteractiveMouseBackdrop } from './components/InteractiveMouseBackdrop.tsx';
 import { ScrollProgressRail } from './components/ScrollProgressRail.tsx';
 import { AdminPortal } from './components/AdminPortal.tsx';
+import { apiUrl, parseJsonSafe } from './lib/api.ts';
 
 export default function App() {
   const [portfolio, setPortfolio] = useState<PortfolioData>(DEFAULT_PORTFOLIO_DATA);
@@ -31,15 +32,15 @@ export default function App() {
 
   // Load persisted portfolio from backend
   useEffect(() => {
-    fetch('/api/portfolio')
-      .then((res) => (res.ok ? res.json() : null))
+    fetch(apiUrl('/api/portfolio'), { cache: 'no-store' })
+      .then((res) => (res.ok ? parseJsonSafe<PortfolioData>(res) : null))
       .then((data: PortfolioData | null) => {
         if (data && data.hero && Array.isArray(data.projects)) {
           setPortfolio(data);
         }
       })
       .catch(() => {
-        // Fallback to default data silently
+        // Keep initial default data if backend is temporarily unreachable
       });
   }, []);
 
